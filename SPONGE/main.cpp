@@ -1947,6 +1947,14 @@ void Main_Print()
 
     if (md_info.output.Check_Restart_Step())
     {
+        // Restart writers read global host coordinates/velocities. Gather the
+        // current domain-decomposed state first and force a host refresh even
+        // if another output already marked this step as synchronized.
+        md_info.Crd_Vel_dd_to_Device(dd.crd, dd.vel, dd.atom_local_label,
+                                     dd.atom_local_id, main_stream);
+        deviceStreamSynchronize(main_stream);
+        md_info.Crd_Vel_Device_To_Host(true);
+
         const SpongeH5MD::RestartDynamicState h5_dynamic_state =
             Build_H5_Dynamic_Restart_State();
         SpongeH5MD::RestartMetadynamicsState h5_metadynamics_state;
