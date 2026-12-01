@@ -1,5 +1,7 @@
 ﻿#include "Lennard_Jones_force.h"
 
+#include <cmath>
+
 #include "../xponge/load/native/lj.hpp"
 #include "../xponge/xponge.h"
 // #include "assert.h"
@@ -46,8 +48,9 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
     const int local_atom_numbers, const int solvent_numbers,
     const ATOM_GROUP* nl, const VECTOR_LJ* crd, const Boundary boundary,
     const float* LJ_type_A, const float* LJ_type_B, const float cutoff,
-    VECTOR* frc, const float pme_beta, float* atom_energy,
-    LTMatrix3* atom_virial, float* atom_direct_cf_energy, float* atom_LJ_ene)
+    const LJ_SWITCH_PARAMS lj_sw, VECTOR* frc, const float pme_beta,
+    float* atom_energy, LTMatrix3* atom_virial, float* atom_direct_cf_energy,
+    float* atom_LJ_ene)
 {
 #ifdef USE_GPU
     int atom_i = 0 + blockDim.y * blockIdx.x + threadIdx.y;
@@ -84,7 +87,7 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
                 float B = LJ_type_B[atom_pair_LJ_type];
                 if (need_force)
                 {
-                    float frc_abs = Get_LJ_Force(r1, r2, dr_abs, A, B);
+                    float frc_abs = Get_LJ_Force(r1, r2, dr_abs, A, B, lj_sw);
                     if (need_coulomb)
                     {
                         float frc_cf_abs =
@@ -106,7 +109,7 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
                 if (need_energy)
                 {
                     energy_lj +=
-                        ij_factor * Get_LJ_Energy(r1, r2, dr_abs, A, B);
+                        ij_factor * Get_LJ_Energy(r1, r2, dr_abs, A, B, lj_sw);
                     if (need_coulomb)
                     {
                         energy_coulomb +=
@@ -196,6 +199,78 @@ void LENNARD_JONES_INFORMATION::Initial(CONTROLLER* controller, float cutoff,
     if (is_initialized)
     {
         this->cutoff = cutoff;
+        if (controller->Command_Exist("lj_disp_corr"))
+        {
+            lj_disp_corr = controller->Get_Bool(
+                "lj_disp_corr", "LENNARD_JONES_INFORMATION::Initial");
+        }
+        else if (controller->Command_Exist(this->module_name, "lj_disp_corr"))
+        {
+            lj_disp_corr =
+                controller->Get_Bool(this->module_name, "lj_disp_corr",
+                                     "LENNARD_JONES_INFORMATION::Initial");
+        }
+        const bool has_rvdw_switch =
+            controller->Command_Exist("rvdw_switch") ||
+            controller->Command_Exist(this->module_name, "rvdw_switch");
+        double rsw = 0.0;
+        if (controller->Command_Exist("rvdw_switch"))
+        {
+            controller->Check_Float("rvdw_switch",
+                                    "LENNARD_JONES_INFORMATION::Initial");
+            rsw = atof(controller->Command("rvdw_switch"));
+        }
+        else if (controller->Command_Exist(this->module_name, "rvdw_switch"))
+        {
+            controller->Check_Float(this->module_name, "rvdw_switch",
+                                    "LENNARD_JONES_INFORMATION::Initial");
+            rsw = atof(controller->Command(this->module_name, "rvdw_switch"));
+        }
+        if (has_rvdw_switch && rsw != 0.0 &&
+            (!std::isfinite(rsw) || rsw < 0.0 ||
+             rsw >= static_cast<double>(cutoff)))
+        {
+            controller->Throw_SPONGE_Error(
+                spongeErrorValueErrorCommand,
+                "LENNARD_JONES_INFORMATION::Initial",
+                "Reason:\n\trvdw_switch must be 0 (disabled) or satisfy "
+                "0 < rvdw_switch < cutoff\n");
+            return;
+        }
+        if (rsw > 0.0 && rsw < static_cast<double>(cutoff))
+        {
+            const double rc = static_cast<double>(cutoff);
+            const double d = rc - rsw;
+            auto host_coeff = [&](int a, float& A, float& B, float& C)
+            {
+                const double rc_pow = std::pow(rc, a + 2);
+                const double Ad =
+                    -a * ((a + 4.0) * rc - (a + 1.0) * rsw) / (rc_pow * d * d);
+                const double Bd = +a * ((a + 3.0) * rc - (a + 1.0) * rsw) /
+                                  (rc_pow * d * d * d);
+                const double Cd = std::pow(rc, -a) - Ad * d * d * d / 3.0 -
+                                  Bd * d * d * d * d / 4.0;
+                A = static_cast<float>(Ad);
+                B = static_cast<float>(Bd);
+                C = static_cast<float>(Cd);
+            };
+            lj_sw.rsw = static_cast<float>(rsw);
+            lj_sw.rc = cutoff;
+            host_coeff(6, lj_sw.A6, lj_sw.B6, lj_sw.C6);
+            host_coeff(12, lj_sw.A12, lj_sw.B12, lj_sw.C12);
+            lj_sw.active = 1;
+            controller->printf(
+                "    LJ Force-switch enabled on [%.4f, %.4f] A "
+                "(A6=%.8e B6=%.8e C6=%.8e, A12=%.8e B12=%.8e C12=%.8e)\n",
+                lj_sw.rsw, lj_sw.rc, lj_sw.A6, lj_sw.B6, lj_sw.C6, lj_sw.A12,
+                lj_sw.B12, lj_sw.C12);
+        }
+        else
+        {
+            lj_sw = LJ_SWITCH_PARAMS();
+        }
+        controller->printf("    LJ dispersion correction (lj_disp_corr): %s\n",
+                           lj_disp_corr ? "on" : "off");
         Device_Malloc_Safely((void**)&crd_with_LJ_parameters,
                              sizeof(VECTOR_LJ) * atom_numbers);
         Launch_Device_Kernel(
@@ -233,6 +308,10 @@ void LENNARD_JONES_INFORMATION::Initial(CONTROLLER* controller, float cutoff,
 
         long_range_factor *=
             -2.0f / 3.0f * CONSTANT_Pi / cutoff / cutoff / cutoff / 6.0f;
+        if (!lj_disp_corr)
+        {
+            long_range_factor = 0.0f;
+        }
         controller->printf("        long range correction factor is: %e\n",
                            long_range_factor);
         controller->printf("    End initializing long range LJ correction\n");
@@ -292,6 +371,11 @@ void LENNARD_JONES_INFORMATION::Long_Range_Correction(int need_pressure,
 {
     if (is_initialized && CONTROLLER::PP_MPI_rank == 0)
     {
+        if (!lj_disp_corr)
+        {
+            h_LJ_long_energy = 0.0f;
+            return;
+        }
         if (need_pressure)
         {
             Launch_Device_Kernel(Long_Range_Virial_Correction, 1, 1, 0, 0,
@@ -378,7 +462,7 @@ void LENNARD_JONES_INFORMATION::LJ_PME_Direct_Force_With_Atom_Energy_And_Virial(
         Launch_Device_Kernel(
             f, gridSize, blockSize, 0, NULL, local_atom_numbers,
             solvent_numbers, nl, crd_with_LJ_parameters_local, boundary, d_LJ_A,
-            d_LJ_B, cutoff, frc, pme_beta, atom_energy, atom_virial,
+            d_LJ_B, cutoff, lj_sw, frc, pme_beta, atom_energy, atom_virial,
             atom_direct_pme_energy, d_LJ_energy_atom);
     }
 }

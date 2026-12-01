@@ -10,6 +10,23 @@ __host__ __device__ __forceinline__ int Get_LJ_Type(int a, int b);
 __host__ __device__ __forceinline__ int Get_LJ_Type(unsigned int a,
                                                     unsigned int b);
 
+// CHARMM / GROMACS Force-switch (Steinbach & Brooks 1994) on r^-6 and r^-12.
+// For a in {6, 12}, u = r - rsw, d = rc - rsw:
+//   A_a = -a*((a+4)*rc - (a+1)*rsw) / (rc^(a+2)*d^2)
+//   B_a = +a*((a+3)*rc - (a+1)*rsw) / (rc^(a+2)*d^3)
+//   C_a = rc^(-a) - A_a*d^3/3 - B_a*d^4/4
+// F_s^a(r) = a*r^(-a-1) + u^2*(A_a + B_a*u) on [rsw, rc),
+// V_s^a(r) = r^(-a) - u^3*(A_a/3 + B_a*u/4) - C_a on [rsw, rc),
+// and V_s^a(r) = r^(-a) - C_a for r < rsw so V_s^a(rc) = 0 continuously.
+struct LJ_SWITCH_PARAMS
+{
+    float rsw = 0.0f;
+    float rc = 0.0f;
+    float A6 = 0.0f, B6 = 0.0f, C6 = 0.0f;
+    float A12 = 0.0f, B12 = 0.0f, C12 = 0.0f;
+    int active = 0;
+};
+
 struct VECTOR_LJ
 {
     VECTOR crd;
@@ -43,14 +60,51 @@ struct VECTOR_LJ
         return Get_Displacement<policy>(uvec_a.crd, uvec_b.crd, boundary);
     }
     friend __device__ __host__ __forceinline__ float Get_LJ_Energy(
-        VECTOR_LJ r1, VECTOR_LJ r2, float dr_abs, const float A, const float B)
+        VECTOR_LJ r1, VECTOR_LJ r2, float dr_abs, const float A, const float B,
+        const LJ_SWITCH_PARAMS sw = LJ_SWITCH_PARAMS())
     {
+        if (sw.active)
+        {
+            if (dr_abs >= sw.rc) return 0.0f;
+            const float r_inv = 1.0f / dr_abs;
+            const float r2_inv = r_inv * r_inv;
+            const float r6_inv = r2_inv * r2_inv * r2_inv;
+            const float r12_inv = r6_inv * r6_inv;
+            float v6 = r6_inv - sw.C6;
+            float v12 = r12_inv - sw.C12;
+            if (dr_abs > sw.rsw)
+            {
+                const float u = dr_abs - sw.rsw;
+                const float u3 = u * u * u;
+                v6 -= u3 * (sw.A6 / 3.0f + 0.25f * sw.B6 * u);
+                v12 -= u3 * (sw.A12 / 3.0f + 0.25f * sw.B12 * u);
+            }
+            return (A / 12.0f) * v12 - (B / 6.0f) * v6;
+        }
         float dr_6 = powf(dr_abs, -6.0f);
         return (0.083333333f * A * dr_6 - 0.166666667f * B) * dr_6;
     }
     friend __device__ __host__ __forceinline__ float Get_LJ_Force(
-        VECTOR_LJ r1, VECTOR_LJ r2, float dr_abs, const float A, const float B)
+        VECTOR_LJ r1, VECTOR_LJ r2, float dr_abs, const float A, const float B,
+        const LJ_SWITCH_PARAMS sw = LJ_SWITCH_PARAMS())
     {
+        if (sw.active)
+        {
+            if (dr_abs >= sw.rc) return 0.0f;
+            const float r_inv = 1.0f / dr_abs;
+            const float r2_inv = r_inv * r_inv;
+            const float r6_inv = r2_inv * r2_inv * r2_inv;
+            float f6 = 6.0f * r6_inv * r_inv;
+            float f12 = 12.0f * r6_inv * r6_inv * r_inv;
+            if (dr_abs > sw.rsw)
+            {
+                const float u = dr_abs - sw.rsw;
+                const float u2 = u * u;
+                f6 += u2 * (sw.A6 + sw.B6 * u);
+                f12 += u2 * (sw.A12 + sw.B12 * u);
+            }
+            return ((B / 6.0f) * f6 - (A / 12.0f) * f12) * r_inv;
+        }
         return (B - A * powf(dr_abs, -6.0f)) * powf(dr_abs, -8.0f);
     }
     friend __device__ __host__ __forceinline__ float Get_LJ_Virial(
@@ -123,6 +177,8 @@ struct LENNARD_JONES_INFORMATION
     void Parameter_Host_To_Device();
 
     float cutoff = 10.0;
+    LJ_SWITCH_PARAMS lj_sw = LJ_SWITCH_PARAMS();
+    bool lj_disp_corr = true;
     VECTOR_LJ* crd_with_LJ_parameters = NULL;
 
     /*

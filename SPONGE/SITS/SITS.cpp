@@ -10,9 +10,9 @@ static __global__ void Selective_Lennard_Jones_And_Direct_Coulomb_Device(
     const int local_atom_numbers, const int solvent_numbers,
     const ATOM_GROUP* nl, float* atom_ene_LJ, const VECTOR_LJ* crd,
     const Boundary boundary, const float* LJ_type_A, const float* LJ_type_B,
-    const int* atom_sys_mark, const float cutoff, VECTOR* frc,
-    VECTOR* frc_enhancing, const float pme_beta, float* atom_energy,
-    float* atom_energy_enhancing, LTMatrix3* atom_virial,
+    const int* atom_sys_mark, const float cutoff, const LJ_SWITCH_PARAMS lj_sw,
+    VECTOR* frc, VECTOR* frc_enhancing, const float pme_beta,
+    float* atom_energy, float* atom_energy_enhancing, LTMatrix3* atom_virial,
     LTMatrix3* atom_virial_enhancing, float* atom_direct_cf_energy,
     const float pwwp_factor)
 {
@@ -62,7 +62,7 @@ static __global__ void Selective_Lennard_Jones_And_Direct_Coulomb_Device(
                 }
                 if (need_force)
                 {
-                    float frc_abs = Get_LJ_Force(r1, r2, dr_abs, A, B);
+                    float frc_abs = Get_LJ_Force(r1, r2, dr_abs, A, B, lj_sw);
                     if (need_coulomb)
                     {
                         float frc_cf_abs =
@@ -93,7 +93,8 @@ static __global__ void Selective_Lennard_Jones_And_Direct_Coulomb_Device(
                 }
                 if (need_energy)
                 {
-                    float energy_lin = Get_LJ_Energy(r1, r2, dr_abs, A, B);
+                    float energy_lin =
+                        Get_LJ_Energy(r1, r2, dr_abs, A, B, lj_sw);
                     energy_lj += ij_factor * energy_lin;
                     energy_enhancing += ij_factor * factor * energy_lin;
                 }
@@ -1774,8 +1775,8 @@ void SITS_INFORMATION::SITS_LJ_Direct_CF_Force_With_Atom_Energy_And_Virial(
             f, gridSize, blockSize, 0, NULL, local_atom_numbers,
             solvent_numbers, nl, lj_info->d_LJ_energy_atom,
             lj_info->crd_with_LJ_parameters_local, boundary, lj_info->d_LJ_A,
-            lj_info->d_LJ_B, atom_sys_mark_local, cutoff, md_frc,
-            pw_select.select_force[0], pme_beta, atom_energy,
+            lj_info->d_LJ_B, atom_sys_mark_local, cutoff, lj_info->lj_sw,
+            md_frc, pw_select.select_force[0], pme_beta, atom_energy,
             pw_select.select_atom_energy[0], atom_virial,
             pw_select.select_atom_virial_tensor[0], coulomb_atom_ene,
             pwwp_enhance_factor);

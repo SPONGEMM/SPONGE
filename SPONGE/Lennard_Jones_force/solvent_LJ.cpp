@@ -29,8 +29,9 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
     const int solvent_start_residue, const int res_numbers,
     const int* d_res_start, const VECTOR_LJ* crd, const Boundary boundary,
     const float* LJ_type_A, const float* LJ_type_B, const float cutoff,
-    VECTOR* frc, const float pme_beta, float* atom_energy,
-    LTMatrix3* atom_lj_virial, float* atom_direct_cf_energy, float* this_energy)
+    const LJ_SWITCH_PARAMS lj_sw, VECTOR* frc, const float pme_beta,
+    float* atom_energy, LTMatrix3* atom_lj_virial, float* atom_direct_cf_energy,
+    float* this_energy)
 {
     __shared__ float r1s_x[128];
     __shared__ float r1s_y[128];
@@ -86,7 +87,8 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
                     float B = LJ_type_B[atom_pair_LJ_type];
                     if (need_force)
                     {
-                        float frc_abs = Get_LJ_Force(r1, r2, dr_abs, A, B);
+                        float frc_abs =
+                            Get_LJ_Force(r1, r2, dr_abs, A, B, lj_sw);
                         if (need_coulomb)
                         {
                             float frc_cf_abs = Get_Direct_Coulomb_Force(
@@ -106,8 +108,8 @@ static __global__ void Lennard_Jones_And_Direct_Coulomb_Device(
                     }
                     if (need_energy)
                     {
-                        energy_lj +=
-                            ij_factor * Get_LJ_Energy(r1, r2, dr_abs, A, B);
+                        energy_lj += ij_factor *
+                                     Get_LJ_Energy(r1, r2, dr_abs, A, B, lj_sw);
                         if (need_coulomb)
                         {
                             energy_coulomb +=
@@ -304,9 +306,10 @@ void SOLVENT_LENNARD_JONES::LJ_PME_Direct_Force_With_Atom_Energy_And_Virial(
                         f, gridSize, blockSize, 0, NULL, atom_numbers, nl,
                         solvent_start_local, residue_numbers, d_res_start,
                         lj_info->crd_with_LJ_parameters_local, boundary,
-                        lj_info->d_LJ_A, lj_info->d_LJ_B, lj_info->cutoff, frc,
-                        pme_beta, atom_energy, atom_lj_virial,
-                        atom_direct_pme_energy, lj_info->d_LJ_energy_atom);
+                        lj_info->d_LJ_A, lj_info->d_LJ_B, lj_info->cutoff,
+                        lj_info->lj_sw, frc, pme_beta, atom_energy,
+                        atom_lj_virial, atom_direct_pme_energy,
+                        lj_info->d_LJ_energy_atom);
                 }
                 else if (lj_soft_info->is_initialized)
                 {
@@ -345,9 +348,10 @@ void SOLVENT_LENNARD_JONES::LJ_PME_Direct_Force_With_Atom_Energy_And_Virial(
                         f, gridSize, blockSize, 0, NULL, atom_numbers, nl,
                         solvent_start_local, residue_numbers, d_res_start,
                         soft_to_hard_crd, boundary, lj_soft_info->d_LJ_AA,
-                        lj_soft_info->d_LJ_AB, lj_soft_info->cutoff, frc,
-                        pme_beta, atom_energy, atom_lj_virial,
-                        atom_direct_pme_energy, lj_soft_info->d_LJ_energy_atom);
+                        lj_soft_info->d_LJ_AB, lj_soft_info->cutoff,
+                        LJ_SWITCH_PARAMS(), frc, pme_beta, atom_energy,
+                        atom_lj_virial, atom_direct_pme_energy,
+                        lj_soft_info->d_LJ_energy_atom);
                 }
                 break;
             case 4:
@@ -380,9 +384,10 @@ void SOLVENT_LENNARD_JONES::LJ_PME_Direct_Force_With_Atom_Energy_And_Virial(
                         f, gridSize, blockSize, 0, NULL, atom_numbers, nl,
                         solvent_start_local, residue_numbers, d_res_start,
                         lj_info->crd_with_LJ_parameters_local, boundary,
-                        lj_info->d_LJ_A, lj_info->d_LJ_B, lj_info->cutoff, frc,
-                        pme_beta, atom_energy, atom_lj_virial,
-                        atom_direct_pme_energy, lj_info->d_LJ_energy_atom);
+                        lj_info->d_LJ_A, lj_info->d_LJ_B, lj_info->cutoff,
+                        lj_info->lj_sw, frc, pme_beta, atom_energy,
+                        atom_lj_virial, atom_direct_pme_energy,
+                        lj_info->d_LJ_energy_atom);
                 }
                 else if (lj_soft_info->is_initialized)
                 {
@@ -421,9 +426,10 @@ void SOLVENT_LENNARD_JONES::LJ_PME_Direct_Force_With_Atom_Energy_And_Virial(
                         f, gridSize, blockSize, 0, NULL, atom_numbers, nl,
                         solvent_start_local, residue_numbers, d_res_start,
                         soft_to_hard_crd, boundary, lj_soft_info->d_LJ_AA,
-                        lj_soft_info->d_LJ_AB, lj_soft_info->cutoff, frc,
-                        pme_beta, atom_energy, atom_lj_virial,
-                        atom_direct_pme_energy, lj_soft_info->d_LJ_energy_atom);
+                        lj_soft_info->d_LJ_AB, lj_soft_info->cutoff,
+                        LJ_SWITCH_PARAMS(), frc, pme_beta, atom_energy,
+                        atom_lj_virial, atom_direct_pme_energy,
+                        lj_soft_info->d_LJ_energy_atom);
                 }
                 break;
         }
