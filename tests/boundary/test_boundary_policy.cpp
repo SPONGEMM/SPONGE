@@ -2,6 +2,7 @@
 #include <iostream>
 
 #include "common.h"
+#include "neighbor_list/grid_geometry.h"
 
 namespace
 {
@@ -162,6 +163,14 @@ int main()
         "near-orthogonal inverse",
         nearly_orthogonal * Invert_Lower_Triangular_Cell(nearly_orthogonal),
         {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f});
+
+    const LTMatrix3 contracted(79.957428f, 0, 65, 0, 0, 49);
+    ok &= Check_Vector("uniform orthogonal bins",
+                       Get_Grid_Widths(contracted, 9, 8, 6, 8),
+                       {79.957428f / 9, 65.f / 8, 49.f / 6});
+    ok &= Check_Vector("unchanged triclinic bins",
+                       Get_Grid_Widths(triclinic_cell, 5, 9, 14, 2),
+                       {2, 2, 2});
 
 #ifdef USE_CUDA
     ok &= Check_Device_Boundary();
