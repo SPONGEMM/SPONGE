@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "grid_geometry.h"
+
 #define MAX_GRID_NEIGHBORS 192
 
 // 按 grid_j 升序逐个检查 27 种周期镜像位移，命中即记录，输出为升序邻居表。
@@ -355,6 +357,8 @@ static __global__ void Put_Atom_In_Grids(
     int* neighbor_grid_ghost_overflow)
 {
     if (need[0] == 0) return;
+    const VECTOR widths =
+        Get_Grid_Widths(boundary.cell, Nx, Ny, Nz, grid_length);
     SIMPLE_DEVICE_FOR(tid, atom_numbers + ghost_numbers)
     {
         VECTOR local_crd = crd[tid];
@@ -371,9 +375,9 @@ static __global__ void Put_Atom_In_Grids(
         local_crd.x -= k3 * boundary.cell.a31 + k2 * boundary.cell.a21;
         local_crd.x -=
             floorf(local_crd.x / boundary.cell.a11) * boundary.cell.a11;
-        int nx = local_crd.x / grid_length;
-        int ny = local_crd.y / grid_length;
-        int nz = local_crd.z / grid_length;
+        int nx = local_crd.x / widths.x;
+        int ny = local_crd.y / widths.y;
+        int nz = local_crd.z / widths.z;
 
         nx = nx < 0 ? 0 : (nx < Nx ? nx : Nx - 1);
         ny = ny < 0 ? 0 : (ny < Ny ? ny : Ny - 1);

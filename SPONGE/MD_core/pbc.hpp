@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "../neighbor_list/grid_geometry.h"
+
 void MD_INFORMATION::periodic_box_condition_information::Initial(
     CONTROLLER* controller, MD_INFORMATION* md_info)
 {
@@ -108,8 +110,9 @@ void MD_INFORMATION::periodic_box_condition_information::Update_Box(LTMatrix3 g)
 
 bool MD_INFORMATION::periodic_box_condition_information::Check_Change_Large()
 {
-    bool result = false;
     float grid_length = 0.5f * (md_info->nb.cutoff + md_info->nb.skin);
+    bool result =
+        Orthogonal_Grid_Needs_Rebuild(boundary.cell, this->cell0, grid_length);
     float* cell = (float*)&this->boundary.cell;
     float* cell0 = (float*)&this->cell0;
     int i1, i0;
