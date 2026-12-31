@@ -164,7 +164,16 @@ int main()
         nearly_orthogonal * Invert_Lower_Triangular_Cell(nearly_orthogonal),
         {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f});
 
+    // Issue #109: a short contraction from 80 A requires nine x bins.
+    const LTMatrix3 original(80, 0, 65, 0, 0, 49);
     const LTMatrix3 contracted(79.957428f, 0, 65, 0, 0, 49);
+    if (!Orthogonal_Grid_Needs_Rebuild(contracted, original, 8) ||
+        Orthogonal_Grid_Needs_Rebuild(original, contracted, 8) ||
+        Orthogonal_Grid_Needs_Rebuild(contracted, contracted, 8))
+    {
+        std::cerr << "Unexpected grid rebuild at the 80 A threshold\n";
+        ok = false;
+    }
     ok &= Check_Vector("uniform orthogonal bins",
                        Get_Grid_Widths(contracted, 9, 8, 6, 8),
                        {79.957428f / 9, 65.f / 8, 49.f / 6});
